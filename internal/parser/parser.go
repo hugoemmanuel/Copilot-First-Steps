@@ -3,32 +3,93 @@ package parser
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	// Security limits to prevent DoS attacks
+	MaxJSONSize       = 1024 * 1024 // 1MB limit for JSON input
+	MaxAppNameLen     = 255
+	MaxFeaturesLen    = 100
+	MaxFeatureNameLen = 50
 )
 
 type Config struct {
-	AppName  string   `json:"appName"`
-	MaxUsers int      `json:"maxUsers"`
-	Features []string `json:"features"`
-	Threshold float64 `json:"threshold"`
+	AppName   string   `json:"appName"`
+	MaxUsers  int      `json:"maxUsers"`
+	Features  []string `json:"features"`
+	Threshold float64  `json:"threshold"`
 }
 
-// ParseConfig loads a JSON-encoded config. The code below is intentionally
-// a bit verbose and opinionated to give you refactoring targets.
-func ParseConfig(b []byte) (Config, error) {
-	var c Config
-	if len(b) == 0 {
-		return c, errors.New("empty input")
+// ParseConfig loads a JSON-encoded config with comprehensive security validation.
+func ParseConfig(jsonData []byte) (Config, error) {
+	var config Config
+
+	// Security check: limit input size to prevent DoS attacks
+	if len(jsonData) == 0 {
+		return config, errors.New("empty input")
 	}
-	if err := json.Unmarshal(b, &c); err != nil {
-		return c, err
+	if len(jsonData) > MaxJSONSize {
+		return config, errors.New("input too large")
 	}
-	// Minimal validation (could be improved)
-	if c.AppName == "" {
-		return c, errors.New("missing appName")
+
+	// Security check: validate UTF-8 encoding
+	if !utf8.Valid(jsonData) {
+		return config, errors.New("invalid UTF-8 encoding")
 	}
-	if c.MaxUsers < 0 {
-		// questionable policy: negative users coerced to zero elsewhere
-		c.MaxUsers = 0
+
+	if err := json.Unmarshal(jsonData, &config); err != nil {
+		return config, err
 	}
-	return c, nil
+
+	// Enhanced validation with security checks
+	if err := validateConfig(config); err != nil {
+		return config, err
+	}
+
+	return config, nil
+}
+
+// validateConfig performs comprehensive validation of config data
+func validateConfig(config Config) error {
+	// Validate AppName
+	appName := strings.TrimSpace(config.AppName)
+	if appName == "" {
+		return errors.New("missing appName")
+	}
+	if len(config.AppName) > MaxAppNameLen {
+		return errors.New("appName too long")
+	}
+	if !utf8.ValidString(config.AppName) {
+		return errors.New("appName contains invalid UTF-8 characters")
+	}
+
+	// Validate MaxUsers (reasonable bounds)
+	if config.MaxUsers < 0 {
+		return errors.New("maxUsers cannot be negative")
+	}
+	if config.MaxUsers > 1000000 { // Reasonable upper limit
+		return errors.New("maxUsers too large")
+	}
+
+	// Validate Features array
+	if len(config.Features) > MaxFeaturesLen {
+		return errors.New("too many features")
+	}
+	for _, feature := range config.Features {
+		if len(feature) > MaxFeatureNameLen {
+			return errors.New("feature name too long")
+		}
+		if !utf8.ValidString(feature) {
+			return errors.New("feature name contains invalid UTF-8 characters")
+		}
+	}
+
+	// Validate Threshold (must be between 0 and 1)
+	if config.Threshold < 0 || config.Threshold > 1 {
+		return errors.New("threshold must be between 0 and 1")
+	}
+
+	return nil
 }

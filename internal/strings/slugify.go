@@ -1,8 +1,14 @@
 package strings
 
 import (
-\t"regexp"
-\t"strings"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	// Security limit to prevent DoS attacks through large input strings
+	MaxSlugifyInputLength = 1000
 )
 
 var nonAlnum = regexp.MustCompile(`[^a-z0-9\-]+`)
@@ -10,23 +16,55 @@ var nonAlnum = regexp.MustCompile(`[^a-z0-9\-]+`)
 // Slugify converts an arbitrary string to a lowercase URL slug.
 // NOTE: intentionally limited: accents/diacritics are not handled.
 // TODO: Handle accents (e.g., "México" -> "mexico") and non-Latin scripts.
+// Includes security measures to prevent ReDoS attacks.
 func Slugify(s string) string {
-\ts = strings.TrimSpace(s)
-\ts = strings.ToLower(s)
-\ts = strings.ReplaceAll(s, "—", "-")
-\ts = strings.ReplaceAll(s, "–", "-")
-\ts = strings.ReplaceAll(s, "_", "-")
-\ts = strings.ReplaceAll(s, " ", "-")
+	// Security check: limit input length to prevent DoS attacks
+	if len(s) > MaxSlugifyInputLength {
+		return ""
+	}
 
-\t// Collapse multiple dashes
-\tfor strings.Contains(s, "--") {
-\t\ts = strings.ReplaceAll(s, "--", "-")
-\t}
+	// Security check: validate UTF-8 to prevent potential issues
+	if !utf8.ValidString(s) {
+		return ""
+	}
 
-\t// Remove anything not a-z, 0-9, or dash
-\ts = nonAlnum.ReplaceAllString(s, "")
+	s = strings.TrimSpace(s)
+	s = strings.ToLower(s)
 
-\t// Trim leading/trailing dashes again, just in case
-\ts = strings.Trim(s, "-")
-\treturn s
+	// Replace various characters with dashes
+	replacements := []string{"—", "–", "_", " "}
+	for _, char := range replacements {
+		s = strings.ReplaceAll(s, char, "-")
+	}
+
+	// More efficient approach to collapse multiple dashes (prevents ReDoS)
+	s = collapseDashes(s)
+
+	// Remove anything not a-z, 0-9, or dash
+	s = nonAlnum.ReplaceAllString(s, "")
+
+	// Trim leading/trailing dashes again, just in case
+	s = strings.Trim(s, "-")
+	return s
+}
+
+// collapseDashes efficiently collapses multiple consecutive dashes into single dashes
+func collapseDashes(s string) string {
+	var result strings.Builder
+	result.Grow(len(s))
+
+	prevDash := false
+	for _, r := range s {
+		if r == '-' {
+			if !prevDash {
+				result.WriteRune(r)
+				prevDash = true
+			}
+		} else {
+			result.WriteRune(r)
+			prevDash = false
+		}
+	}
+
+	return result.String()
 }
